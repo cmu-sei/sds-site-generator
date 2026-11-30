@@ -18,7 +18,9 @@ a token-free `.npmrc`:
 ::
 
 Ignore `dist/`, `node_modules/`, `.site-generator-build-*/`, and
-`.site-generator.lock`. Newly created sites include the build ignores.
+`.site-generator.lock`. Newly created sites include the build ignores;
+the [npm setup steps](../start/installation.md#shared-npm-project) add
+`node_modules/`.
 See [temporary files and recovery](deployment.md#temporary-files-and-recovery)
 before removing leftover workspaces or older `.tmp*` directories.
 Keep credentials in user configuration or CI secrets.

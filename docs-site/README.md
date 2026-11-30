@@ -2,18 +2,19 @@
 
 The end-user guide, maintained example site, and this repository's GitHub Pages site.
 
-From the repository root:
+Install the [development prerequisites](../CONTRIBUTING.md#prerequisites),
+then run from the repository root:
 
 ```sh
 npm ci
 npm run check
-npm run dev
 npm run build
+npm run dev
 ```
 
-Preview at the printed `/sds-site-generator/` address; save and refresh after edits.
-Stop the development server before building separately. To reuse the guide, copy it without
-`dist/` and edit `site.toml`, or use `new` for a smaller starter.
+Preview at the printed `/sds-site-generator/` address; save and refresh after
+edits. Stop preview before running a separate build. To reuse the guide, copy it
+without `dist/` and edit `site.toml`, or use `new` for a smaller starter.
 
 Reproduce the Pages output with a deployment URL applied to a temporary copy:
 

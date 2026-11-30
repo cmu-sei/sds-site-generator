@@ -134,6 +134,9 @@ fn serve(request: Request, output: &Path, base: &str) -> Result<()> {
     if decoded == "/" && base != "/" {
         return reply(request, 302, "text/plain", Vec::new(), head, Some(base));
     }
+    if base.strip_suffix('/') == Some(decoded.as_ref()) {
+        return reply(request, 301, "text/plain", Vec::new(), head, Some(base));
+    }
     let Some(relative) = decoded.strip_prefix(base) else {
         return reply(
             request,

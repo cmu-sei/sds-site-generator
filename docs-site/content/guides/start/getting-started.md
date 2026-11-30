@@ -13,6 +13,8 @@ Follow [Installation](installation.md) for standalone or npm setup.
 
 ## Create your site
 
+With a standalone or globally installed executable:
+
 ::code-block
 ```sh
 sds-site-generator new my-docs --name "My documentation" --url "https://example.org/docs/"
@@ -21,8 +23,9 @@ sds-site-generator preview .
 ```
 ::
 
-`new` requires a directory that does not exist. It creates `site.toml`, starter
-pages in `content/`, `public/`, a README, and ignore rules.
+`new` creates `site.toml`, starter pages in `content/`, `public/`, a README,
+and ignore rules. For project-local npm use, follow the
+[shared npm project steps](installation.md#shared-npm-project) instead.
 
 Open the printed address: `http://127.0.0.1:4173/docs/` for this example.
 Preview uses the publishing URL's subdirectory. To change the port:
@@ -37,11 +40,28 @@ Edit `content/index.md`, save, and refresh after a successful rebuild.
 Preview watches `content/`, `public/`, and `site.toml`. Stop it with Ctrl+C
 before running a separate build.
 
+## Scaffolding an existing directory
+
+Use `sds-site-generator new .` to scaffold the current directory, or
+`npx sds-site-generator new .` with a project-local npm installation.
+Unrelated files, including npm manifests and dependencies, are preserved.
+
+If `site.toml`, `content/`, `public/`, `README.md`, or `.gitignore` already
+exists, including as a symbolic link, the command lists the collisions before
+writing files. Nothing is overwritten or merged. Generate a starter in a
+separate new directory and selectively copy files or merge ignore rules and
+the README when collisions need manual handling.
+
+The starter is validated before installation. If a write fails, the command
+attempts to remove its new files and reports any cleanup failures. This is not
+crash-atomic: forced termination or a crash can leave a partial starter.
+Inspect and move any partial entries before retrying.
+
 ## Daily commands
 
 | Command | Result |
 | --- | --- |
-| `sds-site-generator new DIRECTORY --name NAME --url URL` | Create a site in a new directory |
+| `sds-site-generator new DIRECTORY --name NAME --url URL` | Create a site without overwriting existing entries; use `.` for the current directory |
 | `sds-site-generator preview [DIRECTORY] --port 4173` | Build, serve locally, and watch for edits |
 | `sds-site-generator check [DIRECTORY]` | Validate without changing files |
 | `sds-site-generator check [DIRECTORY] --strict` | Also fail on compatibility warnings |
@@ -51,6 +71,10 @@ Brackets mark optional arguments; omit the brackets when typing. Directories
 default to the current directory except for `new`. Quote paths and names with
 spaces. Errors return a nonzero exit status. Use `sds-site-generator --help`
 for command help.
+
+With a project-local npm installation, prefix direct commands with `npx`, or
+use `npm run dev`, `npm run check`, and `npm run build` after
+[configuring the scripts](installation.md#shared-npm-project).
 
 ## Next steps
 

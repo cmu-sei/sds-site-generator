@@ -91,6 +91,12 @@ fn cli_preview_serves_watches_and_preserves_a_good_build() {
     assert!(home.contains("<h1 id=\"welcome\">Welcome</h1>"));
     assert!(home.contains(">Welcome</h1>"));
     assert!(request(&preview.address, "GET", "/").contains("Location: /demo/"));
+    for method in ["GET", "HEAD"] {
+        let redirect = request(&preview.address, method, "/demo");
+        assert!(redirect.starts_with("HTTP/1.1 301"), "{redirect}");
+        assert!(redirect.contains("Location: /demo/"), "{redirect}");
+    }
+    assert!(request(&preview.address, "GET", "/demonstration").starts_with("HTTP/1.1 404"));
     assert!(request(&preview.address, "GET", "/demo/guides").contains("Location: /demo/guides/"));
     assert!(request(&preview.address, "GET", "/demo/absent/").starts_with("HTTP/1.1 404"));
     assert!(request(&preview.address, "GET", "/demo/%2e%2e/site.toml").starts_with("HTTP/1.1 400"));
@@ -147,6 +153,47 @@ fn cli_preview_serves_watches_and_preserves_a_good_build() {
         assert!(Instant::now() < deadline, "Preview did not recover.");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+#[test]
+fn cli_new_scaffolds_current_npm_directory_without_changing_existing_files() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    fs::write(root.join("package.json"), "{\"private\":true}\n").unwrap();
+    fs::write(root.join("package-lock.json"), "{}\n").unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    fs::write(root.join("node_modules/keep"), "dependency").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sds-site-generator"))
+        .current_dir(root)
+        .args([
+            "new",
+            ".",
+            "--name",
+            "Npm site",
+            "--url",
+            "https://example.org/docs/",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        "{\"private\":true}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        "{}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("node_modules/keep")).unwrap(),
+        "dependency"
+    );
+    assert_eq!(site_generator::check(root).unwrap().pages, 3);
+    assert!(root.join("public").is_dir());
 }
 
 #[test]
