@@ -55,6 +55,7 @@ download that commit's source archive, and copy only the files listed above.
 Do not mix assets from different releases or substitute NPM module entry points
 for the standalone bundles. Record the release, commit, archive checksum, and
 verification date here, then regenerate `SHA256SUMS` for the same eight files.
-Run the generator tests and browser checks documented in the root README before
-accepting changed assets. Archive and asset checksums detect changes; upstream
+Run the generator tests and browser checks in the
+[contributor guide](../../CONTRIBUTING.md) before accepting changed assets.
+Archive and asset checksums detect changes; upstream
 release and commit verification establishes which source is being bundled.

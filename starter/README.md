@@ -1,10 +1,14 @@
 # Your documentation website
 
-Start a local preview:
+With a standalone or globally installed generator:
 
 ```sh
 sds-site-generator preview .
 ```
+
+For a project-local npm installation, use `npx sds-site-generator preview .`,
+or `npm run dev` if you added the
+[recommended npm scripts](https://cmu-sei.github.io/sds-site-generator/guides/start/installation/#shared-npm-project).
 
 - [Getting started](https://cmu-sei.github.io/sds-site-generator/guides/start/getting-started/): editing, preview, and daily commands.
 - [Writing guide](content/guides/index.md): local link examples and authoring references.

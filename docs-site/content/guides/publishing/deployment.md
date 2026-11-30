@@ -14,8 +14,12 @@ sds-site-generator build .
 ```
 ::
 
-`check` leaves files unchanged. Builds replace generator-owned `dist/` only after
-successful validation, preserving the last good build on failure.
+`check` leaves files unchanged. Builds validate before replacing
+generator-owned `dist/`; validation failures leave the previous build unchanged.
+Publication failures report recovery information. Cleanup can fail after a new
+build is published, so a nonzero exit does not always mean `dist/` is unchanged.
+Follow the diagnostic and [recovery guidance](#temporary-files-and-recovery).
+
 Keep hand-authored files elsewhere. Builds of the same site run one at a time:
 another build waits and prints a message. Preview rebuilds use the same lock.
 

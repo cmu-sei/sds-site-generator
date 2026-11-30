@@ -14,7 +14,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create a ready-to-publish website in a NEW directory.
+    /// Create a ready-to-publish website without overwriting existing files.
     New {
         directory: PathBuf,
         #[arg(long, default_value = "My documentation")]

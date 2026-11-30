@@ -30,18 +30,44 @@ pub struct BuildReport {
 }
 
 pub fn create(directory: &Path, name: &str, url: &str) -> Result<()> {
-    ensure!(
-        !directory.exists(),
-        "{} already exists; choose a NEW directory.",
-        directory.display()
-    );
+    let existing = match fs::symlink_metadata(directory) {
+        Ok(_) => {
+            ensure!(
+                directory.is_dir(),
+                "{} is not a directory.",
+                directory.display()
+            );
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error).context("Inspect site directory"),
+    };
+    if existing {
+        let mut collisions = Vec::new();
+        for name in ["site.toml", "content", "public", "README.md", ".gitignore"] {
+            let path = directory.join(name);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => collisions.push(name),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| format!("Inspect {}", path.display()));
+                }
+            }
+        }
+        ensure!(
+            collisions.is_empty(),
+            "Cannot create a site in {}: already exists: {}. No files were changed; move conflicting entries or choose another directory.",
+            directory.display(),
+            collisions.join(", ")
+        );
+    }
     let config = Config::new(name, url)?;
     let parent = directory
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    let temporary = tempfile::tempdir_in(parent)?;
+    let temporary = tempfile::tempdir_in(if existing { directory } else { parent })?;
     let staging = temporary.path().join("site");
     fs::create_dir(&staging)?;
     fs::create_dir(staging.join("content"))?;
@@ -69,7 +95,55 @@ pub fn create(directory: &Path, name: &str, url: &str) -> Result<()> {
         include_str!("../starter/README.md"),
     )?;
     check(&staging)?;
-    fs::rename(staging, directory)?;
+    if existing {
+        publish_starter(&staging, directory, |file, bytes| file.write_all(bytes))?;
+    } else {
+        fs::rename(staging, directory)?;
+    }
+    Ok(())
+}
+
+fn publish_starter(
+    staging: &Path,
+    directory: &Path,
+    mut write: impl FnMut(&mut fs::File, &[u8]) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut created = Vec::new();
+    let result: Result<()> = (|| {
+        for name in ["content", "content/guides", "public"] {
+            let path = directory.join(name);
+            fs::create_dir(&path).with_context(|| format!("Create {}", path.display()))?;
+            created.push((path, true));
+        }
+        for source in content::files(staging)? {
+            let path = directory.join(source.strip_prefix(staging)?);
+            let bytes = fs::read(&source)?;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .with_context(|| format!("Create {}", path.display()))?;
+            created.push((path.clone(), false));
+            write(&mut file, &bytes).with_context(|| format!("Write {}", path.display()))?;
+        }
+        Ok(())
+    })();
+    if let Err(mut error) = result {
+        for (path, is_directory) in created.into_iter().rev() {
+            let cleanup = if is_directory {
+                fs::remove_dir(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            if let Err(cleanup_error) = cleanup {
+                error = error.context(format!(
+                    "Could not roll back {}: {cleanup_error}",
+                    path.display()
+                ));
+            }
+        }
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -107,6 +181,7 @@ fn write_build(root: &Path, workspace: &mut BuildWorkspace) -> Result<BuildRepor
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
         }
+
         if let Some(bytes) = &asset.bytes {
             fs::write(destination, bytes)?;
         } else {
@@ -147,4 +222,76 @@ fn write_build(root: &Path, workspace: &mut BuildWorkspace) -> Result<BuildRepor
         placeholder_url: site.config.url.host_str() == Some("example.com"),
         warnings: site.diagnostics,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_publication_rolls_back_partial_writes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let staging = temporary.path().join("starter");
+        create(&staging, "Starter", "https://example.org/").unwrap();
+        let destination = temporary.path().join("project");
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("package.json"), "{}").unwrap();
+        let mut writes = 0;
+
+        let error = publish_starter(&staging, &destination, |file, bytes| {
+            writes += 1;
+            if writes == 3 {
+                file.write_all(&bytes[..1])?;
+                return Err(std::io::Error::other("simulated write failure"));
+            }
+            file.write_all(bytes)
+        })
+        .unwrap_err();
+
+        assert!(format!("{error:#}").contains("simulated write failure"));
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_to_string(destination.join("package.json")).unwrap(),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn starter_publication_preserves_late_collisions_and_reports_failed_cleanup() {
+        for obstruct_cleanup in [false, true] {
+            let temporary = tempfile::tempdir().unwrap();
+            let staging = temporary.path().join("starter");
+            create(&staging, "Starter", "https://example.org/").unwrap();
+            let destination = temporary.path().join("project");
+            fs::create_dir(&destination).unwrap();
+
+            let error = publish_starter(&staging, &destination, |file, bytes| {
+                file.write_all(bytes)?;
+                fs::write(destination.join("README.md"), "concurrent file")?;
+                if obstruct_cleanup {
+                    fs::write(destination.join("public/keep"), "concurrent asset")?;
+                }
+                Ok(())
+            })
+            .unwrap_err();
+
+            let diagnostic = format!("{error:#}");
+            assert!(diagnostic.contains("README.md"), "{diagnostic}");
+            assert_eq!(
+                fs::read_to_string(destination.join("README.md")).unwrap(),
+                "concurrent file"
+            );
+            assert!(!destination.join(".gitignore").exists());
+            assert!(!destination.join("content").exists());
+            if obstruct_cleanup {
+                assert!(diagnostic.contains("Could not roll back"), "{diagnostic}");
+                assert_eq!(
+                    fs::read_to_string(destination.join("public/keep")).unwrap(),
+                    "concurrent asset"
+                );
+            } else {
+                assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+            }
+        }
+    }
 }

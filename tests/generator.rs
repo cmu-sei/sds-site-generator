@@ -688,6 +688,81 @@ fn new_never_overwrites_a_directory() {
 }
 
 #[test]
+fn new_scaffolds_an_existing_empty_directory() {
+    let temp = tempdir().unwrap();
+    create(
+        temp.path(),
+        "Existing directory",
+        "https://example.org/docs/",
+    )
+    .unwrap();
+    assert_eq!(check(temp.path()).unwrap().pages, 3);
+    assert!(temp.path().join("public").is_dir());
+}
+
+#[test]
+fn new_rejects_all_destination_collisions_without_partial_writes() {
+    for name in ["site.toml", "content", "public", "README.md", ".gitignore"] {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join(name);
+        fs::write(&path, "preserve this").unwrap();
+
+        let error = create(temp.path(), "Collision", "https://example.org/")
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains(name), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "preserve this");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn new_reports_multiple_collisions_and_rejects_invalid_inputs_without_writes() {
+    let temp = tempdir().unwrap();
+    fs::create_dir(temp.path().join("content")).unwrap();
+    fs::write(temp.path().join("README.md"), "keep").unwrap();
+    let error = create(temp.path(), "Collision", "https://example.org/")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("content") && error.contains("README.md"),
+        "{error}"
+    );
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+
+    let empty = tempdir().unwrap();
+    assert!(create(empty.path(), "Invalid", "not a URL").is_err());
+    assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
+
+    let file = empty.path().join("file");
+    fs::write(&file, "keep").unwrap();
+    let error = create(&file, "Invalid", "https://example.org/")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not a directory"), "{error}");
+    assert_eq!(fs::read_to_string(file).unwrap(), "keep");
+    assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn new_rejects_dangling_symlinks_without_writing_files() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("public");
+    std::os::unix::fs::symlink("missing", &path).unwrap();
+    let error = create(temp.path(), "Collision", "https://example.org/")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("public"), "{error}");
+    assert_eq!(
+        fs::read_link(path).unwrap(),
+        std::path::Path::new("missing")
+    );
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn configured_primary_navigation_replaces_the_automatic_menu() {
     let (_temp, root) = fixture();
     let config = fs::read_to_string(root.join("site.toml")).unwrap();
