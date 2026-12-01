@@ -141,4 +141,6 @@ line, without a space after `#`.
 - Single or double quotes and any property order are supported.
 - Close each wrapper with `::`, including nested wrappers.
 - Only the listed properties and values are allowed.
+- Component syntax stays literal inside fenced or indented Markdown code,
+  including fenced blocks nested in lists.
 - Vue bindings, executable attributes, and other MDC widgets are not supported.

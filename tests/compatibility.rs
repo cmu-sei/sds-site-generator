@@ -234,6 +234,69 @@ fn callouts_render_shared_recipes_and_preserve_nested_code_and_fenced_literals()
 }
 
 #[test]
+fn component_syntax_in_markdown_code_blocks_remains_literal() {
+    let literal = "::callout{tone=\"invalid\"}\n::code-block{quality=\"invalid\"}\n#complete\n::unknown\n::\n";
+    let indented = |spaces| {
+        literal
+            .lines()
+            .map(|line| format!("{}{line}\n", " ".repeat(spaces)))
+            .collect::<String>()
+    };
+    for (source, expected) in [
+        (indented(4), literal.to_owned()),
+        (
+            format!("- ```text\n{}  ```\n", indented(2)),
+            literal.to_owned(),
+        ),
+        (
+            "    ```text\n    A literal fence.\n".to_owned(),
+            "```text\nA literal fence.\n".to_owned(),
+        ),
+    ] {
+        for compatibility in [false, true] {
+            let temp = compatible_fixture();
+            let root = temp.path();
+            fs::write(
+                root.join("site.toml"),
+                format!("name = 'Literal code'\nurl = 'https://example.org/docs/'\ncompatibility = {compatibility}\n"),
+            )
+            .unwrap();
+            fs::write(
+                root.join("content/literal.md"),
+                format!("# Literal code\n\nComponent syntax inside code is not rendered.\n\n{source}\n::callout{{tone='info'}}\nA real note after the example.\n::\n"),
+            )
+            .unwrap();
+
+            let report = site_generator::build(root).unwrap();
+            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            let document = kuchiki::parse_html()
+                .one(fs::read_to_string(root.join("dist/literal/index.html")).unwrap());
+            assert_eq!(
+                document
+                    .select_first("article pre code")
+                    .unwrap()
+                    .text_contents(),
+                expected
+            );
+            assert_eq!(
+                document
+                    .select("article aside.sds-callout")
+                    .unwrap()
+                    .count(),
+                1
+            );
+            assert!(
+                document
+                    .select_first("article aside.sds-callout")
+                    .unwrap()
+                    .text_contents()
+                    .contains("A real note after the example.")
+            );
+        }
+    }
+}
+
+#[test]
 fn callouts_support_all_semantic_tones_variants_and_sizes() {
     let temp = compatible_fixture();
     let mut source = String::from("# Callout recipes\n\nSupported shared recipes.\n\n");

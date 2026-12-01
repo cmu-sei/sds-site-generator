@@ -916,9 +916,9 @@ impl Site {
                 )
                 && self.assets.contains_key(&converted)
             {
-                format!("/{}", converted.to_string_lossy())
+                format!("{}.png", resolved.path())
             } else {
-                path
+                resolved.path().to_owned()
             };
             return Ok(format!("{}{suffix}", self.config.href(&path)));
         }
@@ -932,7 +932,7 @@ impl Site {
                     "Image {destination} does not exist in public/; retained the authored URL."
                 ),
             )?;
-            return Ok(format!("{}{suffix}", self.config.href(&path)));
+            return Ok(format!("{}{suffix}", self.config.href(resolved.path())));
         }
         if matches!(path.as_str(), "/search" | "/search/" | "/search/index.html") {
             ensure!(
@@ -972,7 +972,7 @@ impl Site {
                     "Link {destination} does not point to a published page or public file; retained the authored URL."
                 ),
             )?;
-            return Ok(format!("{}{suffix}", self.config.href(&path)));
+            return Ok(format!("{}{suffix}", self.config.href(resolved.path())));
         };
         if let Some(anchor) = &fragment
             && !anchor.is_empty()

@@ -3,14 +3,15 @@ import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { parse } from 'smol-toml'
 import { metadata, root } from '../scripts/package.mjs'
-import { platforms } from '../scripts/platforms.mjs'
+import { archiveNames, platforms, portableArchiveNames } from '../scripts/platforms.mjs'
 import { checkDistributionTag, resolveVersion, synchronizeVersions, validatePullRequest, verifyArtifacts, verifyIntegrity } from '../scripts/release.mjs'
+
+const tmpdir = () => root
 
 test('release versions support first release, sequenced betas, and stable promotion', () => {
   assert.equal(resolveVersion('0.1.0', 'stable', '0.1.0', []), '0.1.0')
@@ -88,8 +89,7 @@ test('release bundles reject missing, extra, and tampered artifacts before publi
   const directory = mkdtempSync(join(tmpdir(), 'site-generator-artifacts-'))
   try {
     const version = '0.2.0'
-    const names = ['cmu-sei-sds-site-generator-0.2.0.tgz', ...platforms.map(platform =>
-      `sds-site-generator-${platform.platform}-${platform.arch}-v${version}.${platform.platform === 'win32' ? 'zip' : 'tar.gz'}`)].sort()
+    const names = archiveNames(version, '@cmu-sei/sds-site-generator')
     for (const name of names) writeFileSync(join(directory, name), name)
     writeFileSync(join(directory, 'SHA256SUMS'), names.map(name =>
       `${createHash('sha256').update(name).digest('hex')}  ${name}\n`).join(''))
@@ -105,7 +105,21 @@ test('release bundles reject missing, extra, and tampered artifacts before publi
   }
 })
 
-for (const npmArrayResponse of [false, true]) test(`release lifecycle prepares PRs, resumes publication, verifies Pages, and safely recovers (npm ${npmArrayResponse ? 'array' : 'object'} responses)`, { skip: process.platform === 'win32' }, async () => {
+test('new release verification rejects an otherwise exact legacy artifact set', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'site-generator-legacy-artifacts-'))
+  try {
+    const version = '7.3.0-beta.2'
+    const names = archiveNames(version, '@fork/generator').filter(name => !portableArchiveNames(version).includes(name))
+    for (const name of names) writeFileSync(join(directory, name), name)
+    writeFileSync(join(directory, 'SHA256SUMS'), names.map(name =>
+      `${createHash('sha256').update(name).digest('hex')}  ${name}\n`).join(''))
+    assert.throws(() => verifyArtifacts(directory, version, '@fork/generator'), /ENOENT/)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+for (const npmArrayResponse of [false, true]) test(`release lifecycle prepares PRs, resumes publication, verifies Pages, and safely recovers (npm ${npmArrayResponse ? 'array' : 'object'} responses)`, { skip: process.platform === 'win32' }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'site-generator-publication-'))
   const stateFile = join(directory, 'state.json')
   const readState = () => JSON.parse(readFileSync(stateFile, 'utf8'))
@@ -165,6 +179,13 @@ for (const npmArrayResponse of [false, true]) test(`release lifecycle prepares P
         return
       }
       else if (path === `/git/ref/tags/${tag}`) result = state.tagged ? { object: { type: 'commit', sha } } : null
+      else if (path === `/git/trees/${sha}`) result = {
+        truncated: state.truncatedTree ?? false,
+        tree: [
+          ...['scripts/package.mjs', 'scripts/platforms.mjs', 'scripts/release.mjs'].map(path => ({ path, type: 'blob' })),
+          ...(state.legacySource ? [] : [{ path: 'portable', type: 'tree' }, { path: 'src/vendor.rs', type: 'blob' }]),
+        ],
+      }
       else if (path.startsWith('/git/ref/heads/')) result = state.branch && path === `/git/ref/heads/release/${tag}` ? { object: { type: 'commit', sha } } : null
       else if (path === '/git/matching-refs/heads/release/') result = state.branch ? [{ ref: `refs/heads/release/${tag}`, object: { sha } }] : []
       else if (path.startsWith('/git/refs/heads/') && request.method === 'DELETE') {
@@ -259,7 +280,10 @@ for (const npmArrayResponse of [false, true]) test(`release lifecycle prepares P
     cpSync(join(directory, 'package.json'), join(tarSource, 'package/package.json'))
     const tarballName = `${manifest.name.slice(1).replace('/', '-')}-${version}.tgz`
     execFileSync('tar', ['-czf', join(bundle, tarballName), '-C', tarSource, 'package'])
-    const archives = platforms.map(platform => `sds-site-generator-${platform.platform}-${platform.arch}-v${version}.${platform.platform === 'win32' ? 'zip' : 'tar.gz'}`)
+    const archives = [
+      ...platforms.map(platform => `sds-site-generator-${platform.platform}-${platform.arch}-v${version}.${platform.platform === 'win32' ? 'zip' : 'tar.gz'}`),
+      ...portableArchiveNames(version),
+    ]
     for (const name of archives) writeFileSync(join(bundle, name), `binary ${name}`)
     const files = [tarballName, ...archives].sort()
     writeFileSync(join(bundle, 'SHA256SUMS'), files.map(name =>
@@ -318,12 +342,12 @@ writeFileSync(file, JSON.stringify(state))
     assert.equal(readState().published, null)
     await run('publish')
     assert.equal(readState().publishes, 1)
-    assert.equal(readState().assets.length, 8)
+    assert.deepEqual(readState().assets.map(asset => asset.name).sort(), [...files, 'SHA256SUMS'].sort())
     assert.equal(readState().release.draft, false)
     assert.deepEqual(JSON.parse(readFileSync(join(directory, 'pages-release.json'), 'utf8')), { tag, sha })
     await run('publish')
     assert.equal(readState().publishes, 1, 'a successful retry must not republish npm')
-    assert.equal(readState().assets.length, 8, 'a successful retry must not replace assets')
+    assert.deepEqual(readState().assets.map(asset => asset.name).sort(), [...files, 'SHA256SUMS'].sort(), 'a successful retry must not replace assets')
     await run('pages')
     await assert.rejects(run('pages', { PAGES_TAG: 'v0.2.0-beta.1' }), /published stable tag/)
     const publishedState = readState()
@@ -377,7 +401,48 @@ writeFileSync(file, JSON.stringify(state))
     await assert.rejects(run('prepare', { BASE_VERSION: '0.2.0', RELEASE_CHANNEL: 'beta' }), /partial preparation/)
     save({ ...publishedState, branch: true, assets: publishedState.assets.map((asset, index) => index ? asset : { ...asset, name: 'wrong-archive.tar.gz' }) })
     await assert.rejects(run('prepare', { BASE_VERSION: '0.2.0', RELEASE_CHANNEL: 'beta' }), /Finish release #7/)
-    save({ ...publishedState, branch: true })
+    const portable = portableArchiveNames(version)
+    const legacyNames = files.filter(name => !portable.includes(name))
+    const legacyAssets = publishedState.assets
+      .filter(asset => !portable.includes(asset.name))
+      .map(asset => asset.name === 'SHA256SUMS' ? {
+        ...asset,
+        bytes: Buffer.from(legacyNames.map(name =>
+          `${createHash('sha256').update(readFileSync(join(bundle, name))).digest('hex')}  ${name}\n`).join('')).toString('base64'),
+      } : asset)
+    await t.test('historical migration accepts only complete pre-portable releases', async () => {
+      const prepareEnv = { BASE_VERSION: '0.2.0', RELEASE_CHANNEL: 'beta' }
+      for (const assets of [
+        legacyAssets.filter(asset => asset.name !== tarballName),
+        legacyAssets.filter(asset => asset.name !== 'SHA256SUMS'),
+        [...legacyAssets, publishedState.assets.find(asset => asset.name === portable[0])],
+        [...legacyAssets, publishedState.assets.find(asset => asset.name === portable[1])],
+      ]) {
+        save({ ...publishedState, legacySource: true, assets })
+        await assert.rejects(run('prepare', prepareEnv), /Finish release #7/)
+      }
+      save({ ...publishedState, assets: legacyAssets })
+      await assert.rejects(run('prepare', prepareEnv), /Finish release #7/, 'new source cannot pass as legacy when both portable assets are missing')
+      await assert.rejects(run('publish'), /Published release is missing/, 'publication must not retrofit missing portable assets')
+      save({ ...publishedState, legacySource: true, truncatedTree: true, assets: legacyAssets })
+      await assert.rejects(run('prepare', prepareEnv), /Finish release #7/)
+      save({
+        ...publishedState, legacySource: true,
+        assets: publishedState.assets.filter(asset => !portable.includes(asset.name)),
+      })
+      await assert.rejects(run('prepare', prepareEnv), /Finish release #7/, 'legacy assets must also have legacy checksums')
+      save({
+        ...publishedState, legacySource: true,
+        assets: legacyAssets.map(asset => asset.name === 'SHA256SUMS' ? {
+          ...asset, bytes: Buffer.from(Buffer.from(asset.bytes, 'base64').toString('utf8').replace(/^[a-f0-9]/, 'x')).toString('base64'),
+        } : asset),
+      })
+      await assert.rejects(run('prepare', prepareEnv), /Finish release #7/, 'malformed legacy checksum entries cannot establish completion')
+      save({ ...publishedState, legacySource: true, assets: legacyAssets })
+      await assert.rejects(run('recover', recoveryEnv), /published artifacts/, 'legacy publication remains immutable during recovery')
+      await assert.rejects(run('prepare', { ...prepareEnv, BASE_VERSION: 'invalid' }), /base version/, 'a completed legacy release must pass the historical gate')
+    })
+    save({ ...publishedState, branch: true, ...(npmArrayResponse ? { legacySource: true, assets: legacyAssets } : {}) })
     await run('prepare', { GITHUB_REF: 'refs/heads/main', BASE_VERSION: '0.2.0', RELEASE_CHANNEL: 'beta' })
     assert.equal(metadata(directory).version, '0.2.0-beta.1')
     assert.equal(readState().release.draft, true)

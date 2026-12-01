@@ -37,6 +37,56 @@ generator version and the scripts used below.
 
 Review content using [Accessible authoring](../authoring/accessibility.md).
 
+## Dependency-free shared projects
+
+Use a [project-local portable bundle](../start/installation.md#project-local-portable-bundle)
+when the generator should live in version control rather than a package
+manager. Commit the complete bundle, including its hidden ownership manifest
+and `.gitattributes`, version file, licenses, and all platform executables.
+The bundled attributes preserve exact file bytes across Git line-ending
+settings; do not remove or customize them. Ignore the sibling
+`.site-generator-vendor.lock`. Keep customized project scripts outside the
+bundle so upgrades can verify and replace it safely.
+
+For a bundle installed at `tools/site-generator`, macOS/Linux contributors run:
+
+::code-block
+```sh
+./tools/site-generator/sds-site-generator check . --strict
+./tools/site-generator/sds-site-generator preview .
+./tools/site-generator/sds-site-generator build .
+```
+::
+
+Windows contributors use `.\tools\site-generator\sds-site-generator.cmd`
+with the same arguments. No installation or download happens when the launchers
+run; a fresh checkout works offline on any supported platform.
+
+A Linux CI job needs only checkout and the committed launcher:
+
+::code-block
+```yaml
+name: Check documentation
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - run: ./tools/site-generator/sds-site-generator check . --strict
+      - run: ./tools/site-generator/sds-site-generator build .
+```
+::
+
+Preserve executable permissions when committing from Unix or through your
+Git client's executable-mode controls. No package token or setup-node step
+is needed. The bundle is larger than a single-platform download; avoid
+committing unnecessary copies.
+
 ## A minimal npm-based CI check
 
 In your documentation repository, create
@@ -98,4 +148,7 @@ For private sites, enforce authentication and authorization at the host for
 
 Review release notes, install with `--save-dev --save-exact`, and commit the
 manifest and lockfile. For standalone use, record the version in contributor
-instructions. Rebuild and test pages, navigation, search, and downloads.
+instructions. For portable projects, use a separate executable to run
+`vendor tools/site-generator --version VERSION --replace`, then commit the
+complete replacement; see [safe upgrades](../start/installation.md#upgrade-or-replace).
+Rebuild and test pages, navigation, search, and downloads.

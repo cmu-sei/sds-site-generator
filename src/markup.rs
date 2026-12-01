@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use kuchiki::{NodeRef, traits::*};
-use pulldown_cmark::{Options, Parser, html};
+use pulldown_cmark::{Event, Options, Parser, Tag, html};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -239,39 +239,43 @@ pub(crate) fn sanitize(input: &str) -> (String, Vec<String>) {
 }
 
 pub(crate) fn markdown(input: &str, compatibility: bool) -> Result<(NodeRef, Vec<String>)> {
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SMART_PUNCTUATION;
+    let mut literal_blocks = Parser::new_ext(input, options)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(range)
+        })
+        .peekable();
     let mut prepared = String::new();
-    let mut fence: Option<(char, usize)> = None;
     let mut blocks: Vec<(&str, &str)> = Vec::new();
     let mut code_blocks = Vec::new();
     let mut callouts = Vec::new();
     let mut changes = Vec::new();
-    for (index, line) in input.lines().enumerate() {
-        let trimmed = line.trim();
-        let first = trimmed.chars().next();
-        if matches!(first, Some('`' | '~')) {
-            let character = first.unwrap_or_default();
-            let length = trimmed.chars().take_while(|&c| c == character).count();
-            if length >= 3 {
-                match fence {
-                    None => fence = Some((character, length)),
-                    Some((current, minimum))
-                        if current == character
-                            && length >= minimum
-                            && trimmed[length..].trim().is_empty() =>
-                    {
-                        fence = None
-                    }
-                    _ => {}
-                }
-            }
-            prepared.push_str(line);
-        } else if fence.is_none()
-            && trimmed.strip_prefix("::callout").is_some_and(|properties| {
-                properties.is_empty()
-                    || properties.starts_with('{')
-                    || properties.starts_with(char::is_whitespace)
-            })
+    let mut offset = 0;
+    for (index, raw) in input.split_inclusive('\n').enumerate() {
+        while literal_blocks
+            .peek()
+            .is_some_and(|range| range.end <= offset)
         {
+            literal_blocks.next();
+        }
+        offset += raw.len();
+        let literal = literal_blocks
+            .peek()
+            .is_some_and(|range| range.start < offset);
+        let line = raw
+            .strip_suffix("\r\n")
+            .or_else(|| raw.strip_suffix('\n'))
+            .unwrap_or(raw);
+        let trimmed = line.trim();
+        if literal {
+            prepared.push_str(line);
+        } else if trimmed.strip_prefix("::callout").is_some_and(|properties| {
+            properties.is_empty()
+                || properties.starts_with('{')
+                || properties.starts_with(char::is_whitespace)
+        }) {
             let properties = trimmed.trim_start_matches("::callout").trim();
             let properties = if properties.is_empty() {
                 ""
@@ -370,14 +374,13 @@ pub(crate) fn markdown(input: &str, compatibility: bool) -> Result<(NodeRef, Vec
             prepared.push_str(&format!("<!--site-callout-start:{}-->", callouts.len()));
             callouts.push(format!("<aside class=\"sds-callout\" role=\"note\" data-sds-tone=\"{tone}\"{variant} data-sds-size=\"{size}\"{color}>"));
             blocks.push(("callout", "default"));
-        } else if fence.is_none()
-            && trimmed
-                .strip_prefix("::code-block")
-                .is_some_and(|properties| {
-                    properties.is_empty()
-                        || properties.starts_with('{')
-                        || properties.starts_with(char::is_whitespace)
-                })
+        } else if trimmed
+            .strip_prefix("::code-block")
+            .is_some_and(|properties| {
+                properties.is_empty()
+                    || properties.starts_with('{')
+                    || properties.starts_with(char::is_whitespace)
+            })
         {
             let properties = trimmed.trim_start_matches("::code-block").trim();
             let properties = if properties.is_empty() {
@@ -415,8 +418,7 @@ pub(crate) fn markdown(input: &str, compatibility: bool) -> Result<(NodeRef, Vec
                 attributes.get("title").unwrap_or("").to_string(),
             ));
             blocks.push(("code-block", "default"));
-        } else if fence.is_none()
-            && blocks.last().is_some_and(|block| block.0 == "code-block")
+        } else if blocks.last().is_some_and(|block| block.0 == "code-block")
             && matches!(trimmed, "#default" | "#complete")
         {
             let slot = &trimmed[1..];
@@ -428,8 +430,7 @@ pub(crate) fn markdown(input: &str, compatibility: bool) -> Result<(NodeRef, Vec
                     "default"
                 };
             }
-        } else if fence.is_none()
-            && !blocks.is_empty()
+        } else if !blocks.is_empty()
             && (trimmed == "::"
                 || trimmed
                     .strip_prefix("::")
@@ -446,9 +447,7 @@ pub(crate) fn markdown(input: &str, compatibility: bool) -> Result<(NodeRef, Vec
                 prepared.push_str(trimmed[2..].trim());
             }
         } else {
-            if fence.is_none()
-                && trimmed.starts_with("::")
-                && trimmed.chars().nth(2).is_some_and(char::is_alphabetic)
+            if trimmed.starts_with("::") && trimmed.chars().nth(2).is_some_and(char::is_alphabetic)
             {
                 changes.push(format!(
                     "line {}: unsupported MDC component {}; rendered as text.",
@@ -471,15 +470,7 @@ pub(crate) fn markdown(input: &str, compatibility: bool) -> Result<(NodeRef, Vec
         }
     }
     let mut output = String::new();
-    html::push_html(
-        &mut output,
-        Parser::new_ext(
-            &prepared,
-            Options::ENABLE_TABLES
-                | Options::ENABLE_STRIKETHROUGH
-                | Options::ENABLE_SMART_PUNCTUATION,
-        ),
-    );
+    html::push_html(&mut output, Parser::new_ext(&prepared, options));
     let lower = prepared.to_ascii_lowercase();
     if lower.contains("<code") || lower.contains("<pre") {
         // Inline HTML code in Markdown tables is otherwise subject to smart punctuation.

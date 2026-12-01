@@ -33,6 +33,9 @@ Queries allow 200 characters and show up to 30 section results; add words to
 narrow them. Wildcards, Boolean operators, fuzzy matching, and stemming
 syntax are unsupported.
 
+Search is case-insensitive and uses Unicode alphabetic characters and numbers,
+including alphabetic combining marks, consistently when indexing and querying.
+
 The standalone search page supports shareable query URLs:
 
 ::code-block
@@ -42,7 +45,8 @@ https://example.org/docs/search/?q=site%20configuration
 ::
 
 Use your deployment URL. Shared query URLs can appear in hosting logs and
-browser history.
+browser history. Preview preserves query strings when redirecting URLs to add
+a missing trailing slash.
 
 ## Deploy a complete build
 

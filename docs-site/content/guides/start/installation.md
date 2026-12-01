@@ -91,6 +91,131 @@ sds-site-generator --help
 Continue to [Create your first site](getting-started.md). In PowerShell, put
 multiline `sh` examples on one line instead of using backslash continuations.
 
+## Project-local portable bundle
+
+Keep the generator in your project without a package manager. The portable
+bundle contains all six supported platform executables, launchers that select
+the correct executable, version information, and licenses. Contributors need
+no Node.js, npm, Rust, account, or network access to run the installed bundle.
+
+### Install with the generator
+
+First obtain a standalone executable using the instructions above. From your
+project directory, run:
+
+::code-block
+```sh
+sds-site-generator vendor tools/site-generator
+./tools/site-generator/sds-site-generator --version
+./tools/site-generator/sds-site-generator preview .
+```
+::
+
+On Windows, use the command launcher:
+
+::code-block
+```powershell
+sds-site-generator vendor tools/site-generator
+.\tools\site-generator\sds-site-generator.cmd --version
+.\tools\site-generator\sds-site-generator.cmd preview .
+```
+::
+
+The `vendor` command requires an explicit target directory; it has no default
+directory and does not install into the current directory when omitted.
+It defaults to the **running generator's exact version**, not the latest
+release. It downloads that version's portable `.tar.gz` and
+`SHA256SUMS` from this repository's GitHub Release over HTTPS, verifies the
+archive checksum, and validates every bundled file before installing. Choose
+another published release with `--version VERSION` (without a leading `v`).
+Stable and `beta.N` versions are supported. The chosen release must include
+portable assets; older releases may not.
+
+The target must not already exist. Use a dedicated subdirectory, not your
+project root. The command stages files beside the target and does not change
+your site, PATH, npm manifests, or shell configuration. It creates parent
+directories and a persistent `.site-generator-vendor.lock` in the parent to
+coordinate installations; ignore that lock in version control.
+
+Commit the **entire installed directory**, including hidden
+`.site-generator-portable.json` and `.gitattributes`, all six executables, and
+licenses. The bundled Git attributes disable line-ending conversion so
+checkouts preserve the exact bytes required for safe replacement, including
+with `core.autocrlf=true`. Keep these attributes unchanged. Record Unix
+executable permissions in Git. For a bundle in `tools/site-generator`, ignore
+`/tools/.site-generator-vendor.lock`, not the installed directory.
+
+### Manual or offline installation
+
+Download either portable asset and `SHA256SUMS` from the same
+[GitHub Release](https://github.com/cmu-sei/sds-site-generator/releases):
+
+- `sds-site-generator-portable-vVERSION.tar.gz`: recommended for macOS/Linux.
+- `sds-site-generator-portable-vVERSION.zip`: convenient for Windows.
+
+For manual installation, verify the archive using the checksum instructions
+above, then extract **all** contents into a dedicated project directory.
+The launchers live at the archive root; keep the adjacent `native/` directory.
+On Unix, preserve executable permissions or run `chmod u+x` on the shell
+launcher and the four macOS/Linux executables if your extraction tool loses
+them. The Windows launcher requires no PowerShell execution-policy changes.
+
+To install without network access using the generator, transfer an approved
+archive and `SHA256SUMS` to the machine, then run:
+
+::code-block
+```sh
+sds-site-generator vendor tools/site-generator --version VERSION --archive /approved/sds-site-generator-portable-vVERSION.tar.gz
+```
+::
+
+Both archive formats are supported by `--archive`, regardless of the host.
+Keep the original versioned archive filename. Checksums default to the
+archive's sibling `SHA256SUMS`; use `--checksum-file PATH` to select another
+approved checksum file. This mode performs no network requests. Checksums
+detect corruption, not a compromised source: obtain both files through your
+organization's approved process.
+
+Archive metadata, entry counts, and extracted sizes are bounded. The complete
+gzip stream is checked for truncation and corruption before installation.
+Portable tarballs must contain one gzip member with no trailing data; appended
+bytes and additional gzip members are rejected before installation or replacement.
+Use the published portable assets without repacking: GNU long-name/link records,
+PAX path/size overrides, and ZIP64 central directories or split ZIP archives
+are unsupported.
+Ordinary tar timestamps and extended attributes are ignored.
+
+### Upgrade or replace
+
+Review the release notes and use a **separate standalone executable**, outside
+the directory being replaced:
+
+::code-block
+```sh
+sds-site-generator vendor tools/site-generator --version VERSION --replace
+```
+::
+
+`--replace` accepts only a complete, unmodified portable installation with its
+ownership manifest. It refuses unrelated directories, extra or changed files,
+missing files, and symbolic links. Keep project-specific scripts outside the
+bundle. If validation fails, move the old directory aside manually and install
+into a new directory; do not remove files you have not inspected.
+
+The replacement is validated before the old directory moves. A failed
+publication attempts to restore the previous installation. If restoration or
+backup cleanup fails, the error reports where the previous files are preserved.
+Forced termination between directory moves can leave a
+`.site-generator-vendor-*` directory beside the target: inspect its `previous/`
+backup before retrying or cleaning it up. Do not run builds or previews from a
+bundle while replacing it, especially on Windows.
+
+After upgrading, run the project checks, preview, and build, then commit the
+complete bundle replacement. All contributors and CI use the same pinned
+version. Bundling six executables increases repository size; use a
+platform-specific standalone download instead if cross-platform portability is
+unnecessary.
+
 ## Optional npm installation
 
 Install Node.js 22.19+ and
@@ -177,6 +302,8 @@ install it using the platform instructions above.
 | Command not found / not recognized | Try the executable's full path; add its folder, not the executable itself, to PATH and open a new terminal |
 | Permission denied on macOS/Linux | Check file permissions and that the filesystem permits execution |
 | Wrong executable format / incompatible application | Download the correct operating-system and architecture archive |
+| `vendor` download fails | Check the requested exact version and that its GitHub Release includes portable assets, or use `--archive` and approved checksums |
+| `vendor --replace` refuses the target | Use a separate bootstrap executable; preserve and inspect modified, incomplete, or unrelated target directories |
 | OS blocks an unsigned download | Verify the source and follow your organization's approval process |
 | npm returns an authentication or permission error | Check the scope registry, GitHub Packages authentication, and package access |
 

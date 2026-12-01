@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
-import { delimiter, join } from 'node:path'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { delimiter, join, resolve } from 'node:path'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import test from 'node:test'
-import { executablePath, platforms, selectPlatform } from '../scripts/platforms.mjs'
-import { buildPages, metadata, releaseIdentity, root, run, runCargo, verifyBundle } from '../scripts/package.mjs'
+import { archiveNames, executablePath, nativeArchiveName, platforms, portableArchiveNames, portableFiles, selectPlatform } from '../scripts/platforms.mjs'
+import { archives, buildPages, metadata, releaseIdentity, root, run, runCargo, smokePortable, verifyBundle } from '../scripts/package.mjs'
+
+const tmpdir = () => root
 
 function rustFixture() {
   const temporary = mkdtempSync(join(tmpdir(), 'site-generator-rust-'))
@@ -201,6 +204,313 @@ test('packing fails closed when release binaries are missing', () => {
   }
 })
 
+function portableArchiveFixture(hostBinary) {
+  const directory = mkdtempSync(join(root, '.portable-package-test-'))
+  try {
+    for (const file of ['package.json', 'Cargo.toml', 'README.md', 'LICENSE', 'scripts/cli.mjs', 'scripts/platforms.mjs', 'portable', 'vendor/sds-lite/LICENSE', 'vendor/lucide-LICENSE', 'assets/highlight-LICENSE.txt']) {
+      mkdirSync(join(directory, file, '..'), { recursive: true })
+      cpSync(join(root, file), join(directory, file), { recursive: true })
+    }
+    for (const selected of platforms) {
+      const binary = executablePath(directory, selected)
+      mkdirSync(join(binary, '..'), { recursive: true })
+      if (hostBinary) {
+        cpSync(hostBinary, binary)
+        chmodSync(binary, 0o755)
+      } else writeFileSync(binary, `fixture ${selected.platform}/${selected.arch}\n`, { mode: 0o755 })
+    }
+    const manifest = metadata(directory)
+    const npm = `${manifest.name.slice(1).replace('/', '-')}-${manifest.version}.tgz`
+    writeFileSync(join(directory, npm), 'npm fixture')
+    archives(directory)
+    return directory
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true })
+    throw error
+  }
+}
+
+test('portable archives contain exactly the standalone bundle, hashes, versions, and executable modes', { skip: process.platform === 'win32' }, () => {
+  const directory = portableArchiveFixture()
+  try {
+    const manifest = metadata(directory)
+    const output = join(directory, 'release-artifacts')
+    const names = archiveNames(manifest.version, manifest.name)
+    assert.deepEqual(portableArchiveNames(manifest.version), [
+      `sds-site-generator-portable-v${manifest.version}.tar.gz`,
+      `sds-site-generator-portable-v${manifest.version}.zip`,
+    ])
+    assert.equal(names.length, 9)
+    assert.deepEqual(readdirSync(output).sort(), [...names, 'SHA256SUMS'].sort())
+    assert.equal(readFileSync(join(output, 'SHA256SUMS'), 'utf8'), names.map(name =>
+      `${createHash('sha256').update(readFileSync(join(output, name))).digest('hex')}  ${name}\n`).join(''))
+    for (const name of portableArchiveNames(manifest.version)) {
+      const extracted = join(directory, `extracted ${name}`)
+      mkdirSync(extracted)
+      const archive = join(output, name)
+      if (name.endsWith('.zip')) execFileSync('unzip', ['-q', archive, '-d', extracted])
+      else execFileSync('tar', ['-xf', archive, '-C', extracted])
+      const files = portableFiles()
+      const marker = '.site-generator-portable.json'
+      const entries = readdirSync(extracted, { recursive: true }).sort()
+      const directories = ['native', ...platforms.map(selected => `native/${selected.platform}-${selected.arch}`)]
+      assert.deepEqual(entries, [...files, marker, ...directories].sort())
+      const portable = JSON.parse(readFileSync(join(extracted, marker), 'utf8'))
+      assert.deepEqual(Object.keys(portable).sort(), ['files', 'format', 'version'])
+      assert.equal(portable.format, 1)
+      assert.equal(portable.version, manifest.version)
+      assert.deepEqual(Object.keys(portable.files).sort(), files)
+      assert.equal(readFileSync(join(extracted, 'VERSION'), 'utf8'), `${manifest.version}\n`)
+      assert.equal(readFileSync(join(extracted, 'README.md'), 'utf8'), readFileSync(join(root, 'portable/README.md'), 'utf8'))
+      for (const file of files) {
+        assert.ok(statSync(join(extracted, file)).isFile())
+        assert.equal(portable.files[file], createHash('sha256').update(readFileSync(join(extracted, file))).digest('hex'))
+        if (file === 'sds-site-generator' || file.startsWith('native/')) {
+          assert.equal(statSync(join(extracted, file)).mode & 0o111, 0o111, file)
+        }
+      }
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('native archive guides do not link to documentation missing from the distribution', { skip: process.platform === 'win32' }, () => {
+  const directory = portableArchiveFixture()
+  try {
+    const version = metadata(directory).version
+    for (const selected of platforms) {
+      const archive = join(directory, 'release-artifacts', nativeArchiveName(selected, version))
+      const extracted = join(directory, `native extracted ${selected.platform}-${selected.arch}`)
+      mkdirSync(extracted)
+      if (archive.endsWith('.zip')) execFileSync('unzip', ['-q', archive, '-d', extracted])
+      else execFileSync('tar', ['-xf', archive, '-C', extracted])
+      const guide = readFileSync(join(extracted, 'README.md'), 'utf8')
+      for (const [, target] of guide.matchAll(/\]\(([^)]+)\)/g)) {
+        if (/^https?:\/\//.test(target) || target.startsWith('#')) continue
+        assert.ok(existsSync(join(extracted, target.split('#')[0])),
+          `Dangling guide link in ${selected.platform}/${selected.arch}: ${target}`)
+      }
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('offline native vendor installs and replaces both host archive fixtures with no Node.js/npm', {
+  skip: process.platform === 'win32' || !process.env.PORTABLE_SMOKE_BINARY,
+}, () => {
+  const directory = portableArchiveFixture(process.env.PORTABLE_SMOKE_BINARY)
+  try {
+    const output = join(directory, 'release-artifacts')
+    for (const name of portableArchiveNames(metadata(directory).version)) {
+      const archive = join(output, name)
+      const extracted = join(directory, `original extracted ${name}`)
+      mkdirSync(extracted)
+      if (name.endsWith('.zip')) execFileSync('unzip', ['-q', archive, '-d', extracted])
+      else execFileSync('tar', ['-xf', archive, '-C', extracted])
+      smokePortable(extracted, archive, join(output, 'SHA256SUMS'))
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('portable Git checkout preserves bundled bytes with autocrlf and permits replacement', {
+  skip: process.platform === 'win32' || !existsSync(process.env.PORTABLE_SMOKE_BINARY || executablePath(root)),
+}, () => {
+  const bootstrap = resolve(process.env.PORTABLE_SMOKE_BINARY || executablePath(root))
+  const directory = portableArchiveFixture(bootstrap)
+  try {
+    const repository = join(directory, 'git checkout')
+    const bundle = join(repository, 'tools/site-generator')
+    mkdirSync(bundle, { recursive: true })
+    const version = metadata(directory).version
+    const archive = join(directory, 'release-artifacts', portableArchiveNames(version)[0])
+    execFileSync('tar', ['-xf', archive, '-C', bundle])
+    const files = [...portableFiles(), '.site-generator-portable.json']
+    const original = files.map(file => [file, readFileSync(join(bundle, file))])
+    const git = (...args) => execFileSync('git', [
+      '-c', 'core.autocrlf=true', '-c', 'core.safecrlf=false', ...args,
+    ], { cwd: repository, stdio: 'pipe' })
+    writeFileSync(join(repository, '.gitattributes'), '* text=auto\n')
+    writeFileSync(join(repository, 'line-endings.txt'), 'checkout conversion enabled\n')
+    git('init', '--quiet')
+    git('add', '--all')
+    rmSync(bundle, { recursive: true })
+    rmSync(join(repository, 'line-endings.txt'))
+    git('checkout-index', '--all', '--force')
+    assert.equal(readFileSync(join(repository, 'line-endings.txt'), 'utf8'), 'checkout conversion enabled\r\n')
+    for (const [file, bytes] of original) assert.deepEqual(readFileSync(join(bundle, file)), bytes, file)
+
+    execFileSync(bootstrap, ['vendor', bundle, '--version', version, '--archive', archive, '--replace'], { cwd: root, stdio: 'pipe' })
+    for (const [file, bytes] of original) assert.deepEqual(readFileSync(join(bundle, file)), bytes, file)
+    assert.equal(execFileSync(join(bundle, 'sds-site-generator'), ['--version'], { encoding: 'utf8' }).trim(),
+      `sds-site-generator ${version}`)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('portable POSIX launcher selects all Unix targets, preserves arguments and exit status, and diagnoses incomplete bundles', { skip: process.platform === 'win32' }, () => {
+  const directory = mkdtempSync(join(root, '.portable launcher test-'))
+  try {
+    const launcher = join(directory, 'sds-site-generator')
+    cpSync(join(root, 'portable/sds-site-generator'), launcher)
+    chmodSync(launcher, 0o755)
+    const tools = join(directory, 'tools')
+    mkdirSync(tools)
+    const uname = join(tools, 'uname')
+    writeFileSync(uname, '#!/bin/sh\ncase "$1" in -s) printf "%s\\n" "$TEST_SYSTEM";; -m) printf "%s\\n" "$TEST_MACHINE";; esac\n', { mode: 0o755 })
+    const launch = (system, machine, args = []) => spawnSync(launcher, args, {
+      cwd: root, encoding: 'utf8', env: { ...process.env, PATH: tools, TEST_SYSTEM: system, TEST_MACHINE: machine },
+    })
+
+    for (const [system, machine, platform, arch] of [
+      ['Darwin', 'arm64', 'darwin', 'arm64'], ['Darwin', 'x86_64', 'darwin', 'x64'],
+      ['Linux', 'aarch64', 'linux', 'arm64'], ['Linux', 'x86_64', 'linux', 'x64'],
+    ]) {
+      const binary = executablePath(directory, selectPlatform(platform, arch))
+      mkdirSync(join(binary, '..'), { recursive: true })
+      writeFileSync(binary, `#!/bin/sh\nprintf '%s\\n' '${platform}/${arch}' "$@"\nexit 37\n`, { mode: 0o755 })
+      const result = launch(system, machine, ['argument with spaces', '', '!*? $value "quotes"'])
+      assert.equal(result.status, 37)
+      assert.equal(result.stdout, `${platform}/${arch}\nargument with spaces\n\n!*? $value "quotes"\n`)
+      chmodSync(binary, 0o644)
+      assert.match(launch(system, machine).stderr, /Missing or non-executable portable binary/)
+      rmSync(binary)
+      assert.match(launch(system, machine).stderr, /Missing or non-executable portable binary/)
+    }
+    assert.match(launch('FreeBSD', 'x86_64').stderr, /Unsupported platform/)
+    assert.match(launch('Linux', 'i686').stderr, /Unsupported architecture/)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('portable Windows launcher honors native architecture precedence, arguments, errors, and exit status', { skip: process.platform !== 'win32' }, () => {
+  const directory = mkdtempSync(join(root, '.portable windows test-'))
+  try {
+    const launcher = join(directory, 'sds-site-generator.cmd')
+    cpSync(join(root, 'portable/sds-site-generator.cmd'), launcher)
+    for (const arch of ['x64', 'arm64']) {
+      const binary = executablePath(directory, selectPlatform('win32', arch))
+      mkdirSync(join(binary, '..'), { recursive: true })
+      cpSync(process.execPath, binary)
+    }
+    const launch = (machine, nativeMachine, args = []) => {
+      const env = { ...process.env, PROCESSOR_ARCHITECTURE: machine }
+      delete env.PROCESSOR_ARCHITEW6432
+      if (nativeMachine) env.PROCESSOR_ARCHITEW6432 = nativeMachine
+      const line = [launcher, ...args].map(value => `"${value}"`).join(' ')
+      return spawnSync(process.env.ComSpec, ['/d', '/s', '/c', `"${line}"`], {
+        cwd: root, env, encoding: 'utf8', windowsVerbatimArguments: true,
+      })
+    }
+    const code = 'process.stdout.write(JSON.stringify({binary:process.execPath,args:process.argv.slice(1)}));process.exit(37)'
+    for (const [machine, nativeMachine, arch] of [
+      ['AMD64', undefined, 'x64'], ['ARM64', undefined, 'arm64'],
+      ['x86', 'AMD64', 'x64'], ['x86', 'ARM64', 'arm64'], ['AMD64', 'ARM64', 'arm64'],
+    ]) {
+      const args = ['argument with spaces', '', 'literal! value']
+      const result = launch(machine, nativeMachine, ['-e', code, '--', ...args])
+      assert.equal(result.status, 37, result.stderr)
+      const output = JSON.parse(result.stdout)
+      assert.equal(output.binary.toLowerCase(), executablePath(directory, selectPlatform('win32', arch)).toLowerCase())
+      assert.deepEqual(output.args, args)
+    }
+    assert.match(launch('x86').stderr, /Unsupported architecture/)
+    rmSync(executablePath(directory, selectPlatform('win32', 'arm64')))
+    assert.match(launch('AMD64', 'ARM64').stderr, /Missing portable binary/)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('extracted portable bundle performs native commands with no Node.js on PATH', { skip: !existsSync(executablePath(root)) }, () => {
+  const directory = mkdtempSync(join(root, '.portable smoke fixture-'))
+  try {
+    for (const file of ['sds-site-generator', 'sds-site-generator.cmd']) cpSync(join(root, 'portable', file), join(directory, file))
+    chmodSync(join(directory, 'sds-site-generator'), 0o755)
+    const binary = executablePath(directory)
+    mkdirSync(join(binary, '..'), { recursive: true })
+    cpSync(executablePath(root), binary)
+    chmodSync(binary, 0o755)
+    writeFileSync(join(directory, 'VERSION'), `${metadata().version}\n`)
+    smokePortable(directory)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('portable POSIX preview exits promptly on SIGINT without leaving an orphan server', {
+  skip: process.platform === 'win32' || !existsSync(executablePath(root)), timeout: 15_000,
+}, async () => {
+  const directory = mkdtempSync(join(root, '.portable preview signal-'))
+  let child
+  let closed
+  const timeout = async (promise, milliseconds, message) => {
+    let timer
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), milliseconds)
+      })])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  try {
+    const launcher = join(directory, 'sds-site-generator')
+    cpSync(join(root, 'portable/sds-site-generator'), launcher)
+    chmodSync(launcher, 0o755)
+    const binary = executablePath(directory)
+    mkdirSync(join(binary, '..'), { recursive: true })
+    cpSync(executablePath(root), binary)
+    chmodSync(binary, 0o755)
+    const tools = join(directory, 'tools')
+    mkdirSync(tools)
+    symlinkSync('/usr/bin/uname', join(tools, 'uname'))
+    const env = { ...process.env, PATH: tools }
+    for (const command of ['node', 'npm']) {
+      assert.equal(spawnSync(command, ['--version'], { cwd: directory, env }).error?.code, 'ENOENT')
+    }
+    const site = join(directory, 'docs with spaces')
+    execFileSync(launcher, ['new', site, '--name', 'Portable preview signal test', '--url', 'https://example.org/docs/'], { cwd: directory, env, stdio: 'pipe' })
+    child = spawn(launcher, ['preview', site, '--port', '0'], { cwd: directory, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    closed = new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (code, signal) => resolve({ code, signal }))
+    })
+    let output = ''
+    const ready = new Promise((resolve, reject) => {
+      const capture = chunk => {
+        output += chunk
+        const url = output.match(/http:\/\/(?:127\.0\.0\.1|localhost):\d+\/[^\s]*/)?.[0]
+        if (/Preview/i.test(output) && url) resolve(url)
+      }
+      child.stdout.on('data', capture)
+      child.stderr.on('data', capture)
+      closed.then(result => reject(new Error(`Preview exited before readiness: ${JSON.stringify(result)}\n${output}`)), reject)
+    })
+    const url = await timeout(ready, 8_000, 'Preview did not emit its URL promptly.')
+    const response = await fetch(url, { signal: AbortSignal.timeout(2_000) })
+    assert.equal(response.status, 200)
+    assert.match(await response.text(), /Portable preview signal test/)
+    assert.equal(child.kill('SIGINT'), true)
+    const result = await timeout(closed, 3_000, 'Preview did not stop promptly after SIGINT.')
+    assert.ok(result.signal === 'SIGINT' || result.code === 130, JSON.stringify(result))
+    assert.throws(() => process.kill(child.pid, 0), error => error.code === 'ESRCH')
+    await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1_000) }), 'Preview must not leave a listening orphan server.')
+  } finally {
+    try {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      if (closed) await timeout(closed, 2_000, 'Could not clean up the specific preview child.')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  }
+})
+
 test('native launcher preserves spaced paths and the CLI failure status', { skip: !existsSync(executablePath(root)) }, () => {
   const temporary = mkdtempSync(join(tmpdir(), 'site-generator-cli-'))
   const launcher = fileURLToPath(new URL('../scripts/cli.mjs', import.meta.url))
@@ -324,6 +634,19 @@ test('workflows use direct PR checks, tested release artifacts, and isolated Pag
   const rebuildCommands = ['npm test', 'npm run build', 'npm run build:generator']
   assert.ok(nativeCommands.slice(distributionStage + 1).every(command => !rebuildCommands.includes(command)), 'native artifact checks must not rebuild the host executable')
   assert.ok(workflows.check.jobs.package.steps.every(step => !rebuildCommands.includes(step.run)), 'release assembly must preserve the downloaded native executables')
+  const portable = workflows.check.jobs.portable
+  assert.deepEqual(portable.needs, ['plan', 'package'])
+  assert.equal(portable['runs-on'], workflows.check.jobs.native['runs-on'])
+  assert.equal(portable.strategy.matrix, workflows.check.jobs.native.strategy.matrix)
+  assert.ok(portable.steps.some(step => step.with?.name === 'release-bundle'))
+  const portableSmoke = portable.steps.find(step => step.run?.includes('smoke-portable'))
+  assert.match(portableSmoke.run, /for format in tar\.gz zip/)
+  assert.match(portableSmoke.run, /unzip -q/)
+  assert.match(portableSmoke.run, /tar -xf/)
+  assert.match(portableSmoke.run, /smoke-portable "\$destination" "\$archive" "\$PWD\/release-artifacts\/SHA256SUMS"/)
+  assert.ok(workflows.check.jobs.required.needs.includes('portable'))
+  assert.equal(workflows.check.jobs.required.steps[0].env.PORTABLE_RESULT, '${{ needs.portable.result }}')
+  assert.match(workflows.check.jobs.required.steps[0].run, /"\$PORTABLE_RESULT" != success/)
   for (const workflow of Object.values(workflows)) {
     assert.ok(!Object.hasOwn(workflow.on, 'pull_request_target'))
     for (const job of Object.values(workflow.jobs)) {

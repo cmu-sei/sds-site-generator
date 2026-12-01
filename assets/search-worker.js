@@ -16,7 +16,7 @@ async function load(name) {
 }
 
 export function tokenize(value) {
-  return (value.match(/[\p{L}\p{N}]+/gu) || []).map((term) => term.toLowerCase());
+  return (value.match(/[\p{Alphabetic}\p{N}]+/gu) || []).map((term) => term.toLowerCase());
 }
 
 export function parseQuery(query) {

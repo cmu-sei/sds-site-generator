@@ -147,6 +147,48 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  portable:
+    name: Portable (${{ matrix.name }})
+    needs: [plan, package]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+          architecture: ${{ matrix.arch }}
+          cache: npm
+      - run: npm install --global npm@12.2.1
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-bundle
+          path: release-artifacts/
+      - name: Smoke both extracted portable formats without Node.js on the child PATH
+        run: |
+          version="$(node scripts/package.mjs version)"
+          for format in tar.gz zip; do
+            archive="$PWD/release-artifacts/sds-site-generator-portable-v${version}.${format}"
+            destination="$PWD/portable extracted ${format}"
+            mkdir "$destination"
+            if [[ "$format" == zip && "$RUNNER_OS" != Windows ]]; then
+              unzip -q "$archive" -d "$destination"
+            else
+              tar -xf "$archive" -C "$destination"
+            fi
+            node scripts/package.mjs smoke-portable "$destination" "$archive" "$PWD/release-artifacts/SHA256SUMS"
+          done
+
   browser:
     needs: plan
     runs-on: ubuntu-24.04
@@ -209,16 +251,17 @@ jobs:
   required:
     name: Build and test
     if: always()
-    needs: [native, package, browser]
+    needs: [native, package, portable, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
       - env:
           NATIVE_RESULT: ${{ needs.native.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
+          PORTABLE_RESULT: ${{ needs.portable.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
         run: |
-          if [[ "$NATIVE_RESULT" != success || "$PACKAGE_RESULT" != success || "$BROWSER_RESULT" != success ]]; then
-            echo '::error::Native, package, and browser checks must all pass.'
+          if [[ "$NATIVE_RESULT" != success || "$PACKAGE_RESULT" != success || "$PORTABLE_RESULT" != success || "$BROWSER_RESULT" != success ]]; then
+            echo '::error::Native, package, portable, and browser checks must all pass.'
             exit 1
           fi

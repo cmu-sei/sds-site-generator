@@ -25,6 +25,7 @@ before(async () => {
   const binary = process.env.SITE_GENERATOR_BINARY || fileURLToPath(new URL(`../target/debug/sds-site-generator${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
   execFileSync(binary, ["new", site, "--url", "https://example.org/demo/"], { stdio: "pipe" });
   await fs.writeFile(join(site, "content/search-fixture.md"), "# Search fixture\n\nMarkdown files are searchable.\n");
+  await fs.writeFile(join(site, "content/unicode.md"), "# Unicode search\n\nसुरक्षा क्षमताएँ বাংলা\n");
   execFileSync(binary, ["build", site], { stdio: "pipe" });
   await fs.access(fileURLToPath(new URL("manifest.json", index)));
 });
@@ -62,4 +63,12 @@ test("AND queries and no-results cases", async () => {
   assert.deepEqual(await search("!!!"), { results: [], total: 0 });
   assert.equal((await search("constructor")).total, 0);
   assert.equal((await search("__proto__")).total, 0);
+});
+
+test("Unicode queries match the Rust index for alphabetic combining marks", async () => {
+  for (const query of ["सुरक्षा", "क्षमताएँ", "বাংলা", '"सुरक्षा क्षमताएँ"']) {
+    const result = await search(query);
+    assert.equal(result.total, 1, query);
+    assert.equal(result.results[0].page, "Unicode search");
+  }
 });

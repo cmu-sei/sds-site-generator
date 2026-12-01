@@ -2,6 +2,8 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+mod vendor;
+
 #[derive(Parser)]
 #[command(
     version,
@@ -14,8 +16,26 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Install a pinned, offline-capable copy of all six platform executables.
+    #[command(disable_version_flag = true)]
+    Vendor {
+        directory: PathBuf,
+        /// Release version, without v. Defaults to this generator's version.
+        #[arg(long, default_value = env!("CARGO_PKG_VERSION"))]
+        version: String,
+        /// Install from a local portable .tar.gz or .zip instead of downloading.
+        #[arg(long)]
+        archive: Option<PathBuf>,
+        /// SHA256SUMS file for --archive; defaults to its sibling SHA256SUMS.
+        #[arg(long, requires = "archive")]
+        checksum_file: Option<PathBuf>,
+        /// Replace only a complete, unmodified portable installation.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Create a ready-to-publish website without overwriting existing files.
     New {
+        #[arg(default_value = ".")]
         directory: PathBuf,
         #[arg(long, default_value = "My documentation")]
         name: String,
@@ -54,6 +74,25 @@ fn main() {
 
 fn run() -> Result<()> {
     match Cli::parse().command {
+        Command::Vendor {
+            directory,
+            version,
+            archive,
+            checksum_file,
+            replace,
+        } => {
+            vendor::install(
+                &directory,
+                &version,
+                archive.as_deref(),
+                checksum_file.as_deref(),
+                replace,
+            )?;
+            println!(
+                "Installed sds-site-generator {version} in {}.\nCommit the complete directory to share the pinned generator.",
+                directory.display()
+            );
+        }
         Command::New {
             directory,
             name,
