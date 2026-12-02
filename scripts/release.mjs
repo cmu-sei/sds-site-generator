@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import semver from 'semver'
 import { parse } from 'smol-toml'
 import { metadata, releaseIdentity, root } from './package.mjs'
-import { platforms } from './platforms.mjs'
+import { archiveNames, legacyArchiveNames } from './platforms.mjs'
 
 const releaseBranch = /^release\/v(\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?)$/
 const cancelledLabel = 'release-cancelled'
@@ -83,18 +83,13 @@ export function validatePullRequest(pr, repository, defaultBranch, version, merg
   if (merged && !/^[a-f0-9]{40}$/.test(pr.merge_commit_sha)) throw new Error('Missing merged release commit.')
 }
 
-function archiveNames(version, packageName) {
-  return [`${packageName.slice(1).replace('/', '-')}-${version}.tgz`, ...platforms.map(platform =>
-    `sds-site-generator-${platform.platform}-${platform.arch}-v${version}.${platform.platform === 'win32' ? 'zip' : 'tar.gz'}`)].sort()
-}
-
 export function verifyArtifacts(directory, version, packageName) {
   const tarball = `${packageName.slice(1).replace('/', '-')}-${version}.tgz`
   const names = archiveNames(version, packageName)
   const checksums = readFileSync(join(directory, 'SHA256SUMS'), 'utf8')
   const expected = names.map(name => `${createHash('sha256').update(readFileSync(join(directory, name))).digest('hex')}  ${name}\n`).join('')
   if (checksums !== expected || readdirSync(directory).sort().join('\n') !== [...names, 'SHA256SUMS'].sort().join('\n')) {
-    throw new Error('Release bundle filenames or checksums do not match the expected seven archives.')
+    throw new Error('Release bundle filenames or checksums do not match the expected nine archives.')
   }
   const packed = JSON.parse(command('tar', ['-xOf', join(directory, tarball), 'package/package.json']))
   if (packed.name !== packageName || packed.version !== version) throw new Error('The tested tarball has the wrong package identity.')
@@ -236,6 +231,25 @@ async function assertUnpublished(api, version, name) {
   return release
 }
 
+async function historicalAssetsComplete(api, assets, version, name, commit) {
+  const actual = assets.map(asset => asset.name).sort().join('\n')
+  if (actual === [...archiveNames(version, name), 'SHA256SUMS'].sort().join('\n')) return true
+  const legacy = legacyArchiveNames(version, name)
+  if (actual !== [...legacy, 'SHA256SUMS'].sort().join('\n') || !/^[a-f0-9]{40}$/.test(commit)) return false
+  // Missing portable assets are legacy only when the verified tagged source predates the feature.
+  const tree = await api.request(`/git/trees/${commit}?recursive=1`)
+  if (!tree || tree.truncated !== false || !Array.isArray(tree.tree)) return false
+  const paths = new Set(tree.tree.map(entry => entry.path))
+  if (paths.has('portable') || [...paths].some(path => path.startsWith('portable/') || path === 'src/vendor.rs') ||
+      !['scripts/package.mjs', 'scripts/platforms.mjs', 'scripts/release.mjs'].every(path =>
+        tree.tree.some(entry => entry.path === path && entry.type === 'blob'))) return false
+  const checksums = (await assetBytes(api, assets.find(asset => asset.name === 'SHA256SUMS'))).toString('utf8')
+  const lines = checksums.split('\n')
+  return lines.pop() === '' && lines.length === legacy.length &&
+    lines.every((line, index) => line.length === 66 + legacy[index].length &&
+      /^[a-f0-9]{64}  /.test(line) && line.slice(66) === legacy[index])
+}
+
 async function assertPreviousComplete(api, name) {
   const prs = (await api.list('/pulls?state=all')).filter(pr => pr.head.repo?.full_name === api.repository && releaseBranch.test(pr.head.ref))
   const draft = (await api.list('/releases')).find(release => release.draft && releaseBranch.test(`release/${release.tag_name}`))
@@ -265,11 +279,11 @@ async function assertPreviousComplete(api, name) {
     const channel = semver.prerelease(version) ? 'beta' : 'latest'
     const release = await releaseState(api, `v${version}`)
     const assets = release ? await api.list(`/releases/${release.id}/assets`) : []
-    const expectedAssets = [...archiveNames(version, name), 'SHA256SUMS'].sort()
     if (!release || release.draft || release.prerelease !== (channel === 'beta') ||
         await tagCommit(api, `v${version}`) !== pr.merge_commit_sha ||
-        !npmView(`${name}@${version}`) || assets.map(asset => asset.name).sort().join('\n') !== expectedAssets.join('\n') ||
-        !semver.valid(distributionTags?.[channel]) || semver.lt(distributionTags[channel], version)) {
+        !npmView(`${name}@${version}`) ||
+        !semver.valid(distributionTags?.[channel]) || semver.lt(distributionTags[channel], version) ||
+        !await historicalAssetsComplete(api, assets, version, name, pr.merge_commit_sha)) {
       throw new Error(`Finish release #${pr.number} before preparing another.`)
     }
   }

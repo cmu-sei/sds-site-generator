@@ -47,6 +47,12 @@ fn cli_preview_serves_watches_and_preserves_a_good_build() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join("docs");
     site_generator::create(&root, "Preview test", "https://example.org/demo/").unwrap();
+    fs::create_dir_all(root.join("public/downloads/100%25")).unwrap();
+    fs::write(
+        root.join("public/downloads/100%25/notes.txt"),
+        "Encoded directory download.",
+    )
+    .unwrap();
     let workspace = root.join(".site-generator-build-recovery");
     let recovery = workspace.join("previous");
     fs::create_dir_all(&recovery).unwrap();
@@ -95,7 +101,51 @@ fn cli_preview_serves_watches_and_preserves_a_good_build() {
         let redirect = request(&preview.address, method, "/demo");
         assert!(redirect.starts_with("HTTP/1.1 301"), "{redirect}");
         assert!(redirect.contains("Location: /demo/"), "{redirect}");
+        for (path, status, location) in [
+            (
+                "/?q=plain%20text&empty=",
+                302,
+                "/demo/?q=plain%20text&empty=",
+            ),
+            (
+                "/demo?q=plain%20text&empty=",
+                301,
+                "/demo/?q=plain%20text&empty=",
+            ),
+            (
+                "/demo/search?q=plain%20text&empty=",
+                301,
+                "/demo/search/?q=plain%20text&empty=",
+            ),
+            (
+                "/demo/downloads/100%2525?download=1",
+                301,
+                "/demo/downloads/100%2525/?download=1",
+            ),
+        ] {
+            let redirect = request(&preview.address, method, path);
+            assert!(
+                redirect.starts_with(&format!("HTTP/1.1 {status}")),
+                "{redirect}"
+            );
+            assert!(
+                redirect
+                    .lines()
+                    .any(|line| line == format!("Location: {location}")),
+                "{path}: {redirect}"
+            );
+        }
     }
+    let download = request(
+        &preview.address,
+        "GET",
+        "/demo/downloads/100%2525/notes.txt",
+    );
+    assert!(download.starts_with("HTTP/1.1 200"), "{download}");
+    assert!(
+        download.ends_with("Encoded directory download."),
+        "{download}"
+    );
     assert!(request(&preview.address, "GET", "/demonstration").starts_with("HTTP/1.1 404"));
     assert!(request(&preview.address, "GET", "/demo/guides").contains("Location: /demo/guides/"));
     assert!(request(&preview.address, "GET", "/demo/absent/").starts_with("HTTP/1.1 404"));
@@ -156,7 +206,7 @@ fn cli_preview_serves_watches_and_preserves_a_good_build() {
 }
 
 #[test]
-fn cli_new_scaffolds_current_npm_directory_without_changing_existing_files() {
+fn cli_new_defaults_to_current_directory_without_changing_existing_files() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();
     fs::write(root.join("package.json"), "{\"private\":true}\n").unwrap();
@@ -167,7 +217,6 @@ fn cli_new_scaffolds_current_npm_directory_without_changing_existing_files() {
         .current_dir(root)
         .args([
             "new",
-            ".",
             "--name",
             "Npm site",
             "--url",
@@ -194,6 +243,15 @@ fn cli_new_scaffolds_current_npm_directory_without_changing_existing_files() {
     );
     assert_eq!(site_generator::check(root).unwrap().pages, 3);
     assert!(root.join("public").is_dir());
+    let configuration = fs::read(root.join("site.toml")).unwrap();
+    let collision = Command::new(env!("CARGO_BIN_EXE_sds-site-generator"))
+        .current_dir(root)
+        .arg("new")
+        .output()
+        .unwrap();
+    assert!(!collision.status.success());
+    assert!(String::from_utf8_lossy(&collision.stderr).contains("already exists"));
+    assert_eq!(fs::read(root.join("site.toml")).unwrap(), configuration);
 }
 
 #[test]
@@ -207,4 +265,39 @@ fn cli_returns_nonzero_and_explains_invalid_input() {
     assert!(!output.status.success());
     let diagnostic = String::from_utf8(output.stderr).unwrap();
     assert!(diagnostic.contains("Missing site.toml"), "{diagnostic}");
+}
+
+#[test]
+fn cli_vendor_reports_invalid_versions_and_missing_offline_checksums() {
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path().join("tools/generator");
+    for (arguments, expected) in [
+        (vec!["--version", "../invalid"], "Invalid release version"),
+        (vec!["--archive", "missing.tar.gz"], "SHA256SUMS"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sds-site-generator"))
+            .arg("vendor")
+            .arg(&directory)
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(expected), "{error}");
+        assert!(!directory.exists());
+    }
+}
+
+#[test]
+fn cli_vendor_requires_an_explicit_directory() {
+    let temporary = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sds-site-generator"))
+        .current_dir(temporary.path())
+        .arg("vendor")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("<DIRECTORY>"), "{error}");
+    assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 0);
 }

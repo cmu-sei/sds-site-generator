@@ -10,7 +10,9 @@ search service. An optional npm package bundles the same executable.
 ## Get started
 
 1. [Install the generator](docs-site/content/guides/start/installation.md):
-   choose a standalone download or project-local npm setup.
+   choose a standalone download, a
+   [vendored portable bundle](docs-site/content/guides/start/installation.md#project-local-portable-bundle),
+   or project-local npm setup.
 2. [Create and preview your site](docs-site/content/guides/start/getting-started.md).
 3. [Write content](docs-site/content/guides/authoring/index.md), then
    [build and deploy](docs-site/content/guides/publishing/deployment.md).

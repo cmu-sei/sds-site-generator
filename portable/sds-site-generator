@@ -1,0 +1,24 @@
+#!/bin/sh
+case "$0" in
+  */*) directory=${0%/*} ;;
+  *) directory=. ;;
+esac
+directory=$(CDPATH= cd -P "$directory" && pwd) || exit 1
+system=$(uname -s) || exit 1
+machine=$(uname -m) || exit 1
+case "$system" in
+  Darwin) platform=darwin ;;
+  Linux) platform=linux ;;
+  *) printf '%s\n' "Unsupported platform: $system/$machine. Supported: macOS and Linux on x64 or ARM64." >&2; exit 1 ;;
+esac
+case "$machine" in
+  x86_64|amd64) arch=x64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) printf '%s\n' "Unsupported architecture: $system/$machine. Supported: x64 or ARM64." >&2; exit 1 ;;
+esac
+binary="$directory/native/$platform-$arch/sds-site-generator"
+if [ ! -f "$binary" ] || [ ! -x "$binary" ]; then
+  printf '%s\n' "Missing or non-executable portable binary: $binary. Extract the complete portable archive with executable permissions." >&2
+  exit 1
+fi
+exec "$binary" "$@"

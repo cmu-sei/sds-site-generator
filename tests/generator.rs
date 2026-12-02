@@ -1031,6 +1031,62 @@ fn nested_public_assets_validate_each_filename_component() {
 }
 
 #[test]
+fn percent_encoding_is_preserved_in_public_asset_urls() {
+    for compatibility in [false, true] {
+        let (_temp, root) = fixture();
+        let config = fs::read_to_string(root.join("site.toml")).unwrap();
+        fs::write(
+            root.join("site.toml"),
+            config.replace(
+                "compatibility = false",
+                &format!("compatibility = {compatibility}"),
+            ),
+        )
+        .unwrap();
+        let assets = root.join("public/downloads/percent%20done");
+        fs::create_dir_all(&assets).unwrap();
+        fs::write(assets.join("file%25.txt"), "A download.").unwrap();
+        fs::write(
+            assets.join("pixel%25.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>"#,
+        )
+        .unwrap();
+        image::RgbImage::new(1, 1)
+            .save(assets.join("scan%25.tiff"))
+            .unwrap();
+        fs::write(
+            root.join("content/index.md"),
+            "# Encoded assets\n\nDownloads and images with literal percent signs.\n\n[Download](/downloads/percent%2520done/file%2525.txt?raw=%25#download)\n\n![SVG](/downloads/percent%2520done/pixel%2525.svg)\n\n![TIFF](/downloads/percent%2520done/scan%2525.tiff)\n",
+        )
+        .unwrap();
+
+        assert!(build(&root).unwrap().warnings.is_empty());
+        let document =
+            kuchiki::parse_html().one(fs::read_to_string(root.join("dist/index.html")).unwrap());
+        assert_eq!(
+            document
+                .select_first("article a")
+                .unwrap()
+                .attributes
+                .borrow()
+                .get("href"),
+            Some("/docs/downloads/percent%2520done/file%2525.txt?raw=%25#download")
+        );
+        let images = document.select("article img").unwrap().collect::<Vec<_>>();
+        assert_eq!(images.len(), 2);
+        for (image, name) in images.iter().zip(["pixel%2525.svg", "scan%2525.tiff.png"]) {
+            let attributes = image.attributes.borrow();
+            assert_eq!(
+                attributes.get("src"),
+                Some(format!("/docs/downloads/percent%2520done/{name}").as_str())
+            );
+            assert_eq!(attributes.get("width"), Some("1"));
+            assert_eq!(attributes.get("height"), Some("1"));
+        }
+    }
+}
+
+#[test]
 fn public_assets_are_checked_and_images_have_dimensions() {
     let (_temp, root) = fixture();
     fs::write(

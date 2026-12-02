@@ -18,3 +18,33 @@ export function selectPlatform(platform = process.platform, arch = process.arch)
 export function executablePath(root, selected = selectPlatform()) {
   return join(root, 'native', `${selected.platform}-${selected.arch}`, selected.executable)
 }
+
+export function nativeArchiveName(selected, version) {
+  return `sds-site-generator-${selected.platform}-${selected.arch}-v${version}.${selected.platform === 'win32' ? 'zip' : 'tar.gz'}`
+}
+
+export function portableArchiveNames(version) {
+  return ['tar.gz', 'zip'].map(extension => `sds-site-generator-portable-v${version}.${extension}`)
+}
+
+export function legacyArchiveNames(version, packageName) {
+  return [
+    `${packageName.slice(1).replace('/', '-')}-${version}.tgz`,
+    ...platforms.map(selected => nativeArchiveName(selected, version)),
+  ].sort()
+}
+
+export function archiveNames(version, packageName) {
+  return [
+    ...legacyArchiveNames(version, packageName),
+    ...portableArchiveNames(version),
+  ].sort()
+}
+
+export function portableFiles() {
+  return [
+    '.gitattributes', 'sds-site-generator', 'sds-site-generator.cmd', 'VERSION', 'README.md',
+    'LICENSE', 'SDS-Lite-LICENSE.txt', 'Lucide-LICENSE.txt', 'highlight-LICENSE.txt',
+    ...platforms.map(selected => `native/${selected.platform}-${selected.arch}/${selected.executable}`),
+  ].sort()
+}

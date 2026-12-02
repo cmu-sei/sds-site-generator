@@ -117,7 +117,8 @@ fn serve(request: Request, output: &Path, base: &str) -> Result<()> {
             None,
         );
     }
-    let raw = request.url().split('?').next().unwrap_or("/");
+    let url = request.url();
+    let (raw, query) = url.split_at(url.find('?').unwrap_or(url.len()));
     let decoded = match percent_decode_str(raw).decode_utf8() {
         Ok(path) => path,
         Err(_) => {
@@ -132,10 +133,26 @@ fn serve(request: Request, output: &Path, base: &str) -> Result<()> {
         }
     };
     if decoded == "/" && base != "/" {
-        return reply(request, 302, "text/plain", Vec::new(), head, Some(base));
+        let location = format!("{base}{query}");
+        return reply(
+            request,
+            302,
+            "text/plain",
+            Vec::new(),
+            head,
+            Some(&location),
+        );
     }
     if base.strip_suffix('/') == Some(decoded.as_ref()) {
-        return reply(request, 301, "text/plain", Vec::new(), head, Some(base));
+        let location = format!("{base}{query}");
+        return reply(
+            request,
+            301,
+            "text/plain",
+            Vec::new(),
+            head,
+            Some(&location),
+        );
     }
     let Some(relative) = decoded.strip_prefix(base) else {
         return reply(
@@ -166,7 +183,7 @@ fn serve(request: Request, output: &Path, base: &str) -> Result<()> {
     let mut path = output.join(relative);
     if path.is_dir() {
         if !decoded.ends_with('/') {
-            let location = format!("{decoded}/");
+            let location = format!("{raw}/{query}");
             return reply(
                 request,
                 301,

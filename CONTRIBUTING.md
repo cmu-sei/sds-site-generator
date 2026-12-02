@@ -115,10 +115,21 @@ upstream, then update the complete verified release bundle using the
 CI runs native checks on six OS/architecture combinations, builds the
 documentation through npm, verifies Rust discovery without Cargo on `PATH`,
 and tests the staged packages. Browser checks run separately.
+Portable distribution checks extract the tested release archives and exercise
+Node-free launchers and offline vendoring on the supported native runners.
+Windows checks use the system `tar.exe` explicitly because Git Bash's GNU tar
+does not support ZIP archives.
 
 Local builds stage only the current platform. Packaging requires all six
 binaries; `npm pack` automatically runs `check:release` through `prepack`.
 Package tests do not rebuild binaries, preserving the artifacts tested by CI.
+
+The native `vendor` command validates checksums and the complete portable
+manifest before installing or replacing a project-local bundle. Its focused
+Rust tests cover offline formats, invalid archives, replacement safeguards,
+and rollback. Local development versions may not have published portable assets;
+use `vendor --archive` with a locally assembled archive and `SHA256SUMS`, or
+select a published version with `--version`.
 
 Releases use reviewed release PRs. Stable releases deploy the documentation to
 Pages; ordinary pushes do not. Follow [RELEASING.md](RELEASING.md) for

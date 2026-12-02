@@ -64,7 +64,8 @@ because shared-runner timing varies.
    deployment only if repository settings require it.
 
 Publication verifies checksums, attaches six native archives, the npm tarball,
-and `SHA256SUMS` to the prepared draft, publishes the GitHub release/tag at the
+portable `.tar.gz` and `.zip` bundles, and `SHA256SUMS` to the prepared draft,
+publishes the GitHub release/tag at the
 merged commit, then publishes the exact tested npm tarball. Stable and beta use
 separate npm tags and environments. No native binaries are committed.
 
@@ -146,3 +147,31 @@ identity, artifact checksums, publication retries, and cancellation safeguards.
 Fixtures model GitHub's distinct PR list/detail responses, paginated run history,
 object and array npm responses, and races between cancellation and a run finishing.
 The six-platform and browser builds remain required in GitHub Actions.
+
+Portable bundles contain the same tested six binaries as the npm package,
+Node-free Unix and Windows launchers, version information, licenses, and a
+per-file SHA-256 ownership manifest. CI extracts the release archives and
+exercises the portable distribution across all six targets. Do not rebuild
+binaries during archive assembly or publication. Both portable assets are
+covered by `SHA256SUMS`, exact artifact-set checks, and publication retry
+verification.
+
+Historical releases do not need portable assets retroactively. Preparation
+accepts the previous exact seven archives (npm plus six platform archives) and
+`SHA256SUMS` only when the published tag matches the merged release commit,
+the npm publication and channel are complete, and that commit's complete Git
+tree contains the three `scripts/{package,platforms,release}.mjs` files but no
+`portable/` directory or `src/vendor.rs`. Its checksum list must contain exactly
+those seven filenames, in sorted order, with valid SHA-256 entries. Unavailable
+or truncated commit trees fail closed. No version-number cutoff is used.
+Missing legacy assets, mismatched checksum lists, and partial portable sets block
+preparation; a portable-feature commit missing both portable assets cannot
+qualify as legacy. This exception is historical only: new builds and publication
+still require all nine archives plus `SHA256SUMS`. Published legacy releases
+remain immutable and cannot be discarded or cancelled through recovery.
+
+The native `vendor` command fetches the portable `.tar.gz` for an exact release
+version, or accepts either format offline with its checksum file. Older releases
+without portable assets cannot be vendored through this command. Publishing
+portable assets is therefore required for new releases, not an optional
+post-publication upload.

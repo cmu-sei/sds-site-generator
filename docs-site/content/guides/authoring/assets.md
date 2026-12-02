@@ -73,6 +73,10 @@ but hidden path segments, control characters, backslashes, `:`, `?`, and `#`
 are not. Percent-encode spaces in Markdown URLs, or enclose the destination in
 angle brackets.
 
+Encode a literal `%` as `%25`: a file named `report%20final.txt` needs
+`report%2520final.txt` in its URL. The generator preserves this encoding in
+download links, image URLs, and converted TIFF aliases.
+
 `public/_site/` and `public/robots.txt` are reserved. Builds reject collisions
 with generated output, including page `index.html` files, `sitemap.xml`, and
 `.gz` variants.
