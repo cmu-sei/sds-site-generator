@@ -603,6 +603,43 @@ test('npm tarball supports offline installation and repo-local documentation scr
   }
 })
 
+test('portable Windows workflow extracts both formats with system tar rather than PATH tar', { skip: process.platform === 'win32' }, () => {
+  const directory = mkdtempSync(join(root, '.portable extractor test-'))
+  try {
+    const workflow = parseYaml(readFileSync(join(root, '.github/workflows/check.yml'), 'utf8'))
+    const script = workflow.jobs.portable.steps.find(step => step.run?.includes('smoke-portable')).run
+    const tools = join(directory, 'tools')
+    const system = join(directory, 'Windows/System32')
+    mkdirSync(tools, { recursive: true })
+    mkdirSync(system, { recursive: true })
+    mkdirSync(join(directory, 'release-artifacts'))
+    for (const format of ['tar.gz', 'zip']) {
+      writeFileSync(join(directory, 'release-artifacts', `sds-site-generator-portable-v1.2.3.${format}`), format)
+    }
+    writeFileSync(join(tools, 'node'), `#!/bin/sh
+if [ "$2" = version ]; then
+  printf '1.2.3\\n'
+else
+  test "$(cat "$3/extracted")" = "$(cat "$4")"
+fi
+`, { mode: 0o755 })
+    writeFileSync(join(tools, 'tar'), '#!/bin/sh\nprintf "Unexpected PATH tar invocation\\n" >&2\nexit 99\n', { mode: 0o755 })
+    writeFileSync(join(tools, 'cygpath'), '#!/bin/sh\nprintf "%s\\n" "$1"\n', { mode: 0o755 })
+    writeFileSync(join(system, 'tar.exe'), '#!/bin/sh\ncat "$2" > "$4/extracted"\n', { mode: 0o755 })
+    const result = spawnSync('bash', ['-e', '-c', script], {
+      cwd: directory,
+      env: { ...process.env, PATH: `${tools}${delimiter}${process.env.PATH}`, RUNNER_OS: 'Windows', SYSTEMROOT: join(directory, 'Windows') },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    for (const format of ['tar.gz', 'zip']) {
+      assert.equal(readFileSync(join(directory, `portable extracted ${format}/extracted`), 'utf8'), format)
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test('workflows use direct PR checks, tested release artifacts, and isolated Pages permissions', () => {
   const workflows = Object.fromEntries(['check', 'release', 'pages', 'prepare-release', 'recover-release'].map(name => [name, parseYaml(readFileSync(join(root, `.github/workflows/${name}.yml`), 'utf8'))]))
   assert.ok(Object.hasOwn(workflows.check.on, 'pull_request'))

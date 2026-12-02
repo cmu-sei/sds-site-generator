@@ -181,7 +181,9 @@ jobs:
             archive="$PWD/release-artifacts/sds-site-generator-portable-v${version}.${format}"
             destination="$PWD/portable extracted ${format}"
             mkdir "$destination"
-            if [[ "$format" == zip && "$RUNNER_OS" != Windows ]]; then
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              "$(cygpath "$SYSTEMROOT/System32/tar.exe")" -xf "$archive" -C "$destination"
+            elif [[ "$format" == zip ]]; then
               unzip -q "$archive" -d "$destination"
             else
               tar -xf "$archive" -C "$destination"

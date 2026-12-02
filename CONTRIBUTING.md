@@ -117,6 +117,8 @@ documentation through npm, verifies Rust discovery without Cargo on `PATH`,
 and tests the staged packages. Browser checks run separately.
 Portable distribution checks extract the tested release archives and exercise
 Node-free launchers and offline vendoring on the supported native runners.
+Windows checks use the system `tar.exe` explicitly because Git Bash's GNU tar
+does not support ZIP archives.
 
 Local builds stage only the current platform. Packaging requires all six
 binaries; `npm pack` automatically runs `check:release` through `prepack`.
