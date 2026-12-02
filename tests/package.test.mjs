@@ -399,12 +399,14 @@ test('portable Windows launcher honors native architecture precedence, arguments
       cpSync(process.execPath, binary)
     }
     const launch = (machine, nativeMachine, args = []) => {
-      const env = { ...process.env, PROCESSOR_ARCHITECTURE: machine }
-      delete env.PROCESSOR_ARCHITEW6432
-      if (nativeMachine) env.PROCESSOR_ARCHITEW6432 = nativeMachine
-      const line = [launcher, ...args].map(value => `"${value}"`).join(' ')
+      // Set simulated architectures after cmd.exe starts, not in its startup environment.
+      const line = [
+        `set "PROCESSOR_ARCHITECTURE=${machine}"`,
+        `set "PROCESSOR_ARCHITEW6432=${nativeMachine || ''}"`,
+        [launcher, ...args].map(value => `"${value}"`).join(' '),
+      ].join(' && ')
       return spawnSync(process.env.ComSpec, ['/d', '/s', '/c', `"${line}"`], {
-        cwd: root, env, encoding: 'utf8', windowsVerbatimArguments: true,
+        cwd: root, encoding: 'utf8', windowsVerbatimArguments: true,
       })
     }
     const code = 'process.stdout.write(JSON.stringify({binary:process.execPath,args:process.argv.slice(1)}));process.exit(37)'
